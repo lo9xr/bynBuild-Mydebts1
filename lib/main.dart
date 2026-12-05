@@ -1419,23 +1419,29 @@ class _ReportPageState extends State<ReportPage> {
             color: kCard,
             child: SafeArea(
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(children: [
-                  Expanded(
-                    flex: 6,
-                    child: InkWell(
-                      onTap: filtered ? _reset : null,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        child: numText('الرصيد: ${fnum(bal)} ${store.currency}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: bal.abs() < 0.005 ? Colors.grey : (a.debtor ? kGreen : kOrange))),
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: SizedBox(
+                  height: 56,
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Expanded(
+                      flex: 6,
+                      child: InkWell(
+                        onTap: filtered ? _reset : null,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: numText('الرصيد: ${fnum(bal)} ${store.currency}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: bal.abs() < 0.005 ? Colors.grey : (a.debtor ? kGreen : kOrange))),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 1),
-                  _f(2, 'وارد', fnum(inc), kGreen, 1),
-                  const SizedBox(width: 1),
-                  _f(2, 'منصرف', fnum(dec), kRed, 2),
-                ]),
+                    const SizedBox(width: 1),
+                    _f(2, 'وارد', fnum(inc), kGreen, 1),
+                    const SizedBox(width: 1),
+                    _f(2, 'منصرف', fnum(dec), kRed, 2),
+                  ]),
+                ),
               ),
             ),
           ),
