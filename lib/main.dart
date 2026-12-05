@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:path_provider/path_provider.dart';
@@ -127,6 +128,31 @@ class Store extends ChangeNotifier {
   String? groupFilter;
   final String currency = 'د.ع';
 
+  int cmpFor(int mode, Account a, Account b) {
+    int c;
+    switch (mode) {
+      case 0:
+        c = a.name.compareTo(b.name);
+        break;
+      case 1:
+        c = b.balance.compareTo(a.balance);
+        break;
+      case 2:
+        c = b.last.compareTo(a.last);
+        break;
+      default:
+        c = a.no.compareTo(b.no);
+    }
+    return c != 0 ? c : a.no.compareTo(b.no);
+  }
+
+  /// يثبّت الترتيب الحالي كترتيب يدوي (ترتيب القائمة نفسها) ثم يمكن تحريك الحسابات
+  void toManual() {
+    if (sort == 4) return;
+    accounts.sort((a, b) => cmpFor(sort, a, b));
+    sort = 4;
+  }
+
   int get nextAccNo => accounts.fold(0, (m, a) => math.max(m, a.no)) + 1;
   int get nextTxNo => accounts.fold(0, (m, a) => a.txs.fold(m, (x, t) => math.max(x, t.no))) + 1;
 
@@ -240,6 +266,13 @@ final _numFmt = NumberFormat('#,##0.##', 'en');
 final _dateFmt = DateFormat('yyyy/MM/dd', 'en');
 final _rptDate = DateFormat('yyyy/M/d', 'en');
 String fnum(double v) => _numFmt.format(v);
+String westernDigits(String s) {
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  for (var i = 0; i < 10; i++) {
+    s = s.replaceAll(ar[i], '$i');
+  }
+  return s;
+}
 String fdate(DateTime d) => _dateFmt.format(d);
 String ftime(DateTime d) {
   final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
@@ -502,6 +535,18 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     super.dispose();
   }
 
+  Future<void> _move(List<Account> list, int i, int d) async {
+    final j = i + d;
+    if (j < 0 || j >= list.length) return;
+    store.toManual();
+    final x = store.accounts.indexOf(list[i]);
+    final y = store.accounts.indexOf(list[j]);
+    final t = store.accounts[x];
+    store.accounts[x] = store.accounts[y];
+    store.accounts[y] = t;
+    await store.save();
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -518,19 +563,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           }
         }
         final total = tc.index == 0 ? dSum - cSum : (tc.index == 1 ? dSum : cSum);
+        final idx = {for (var i = 0; i < store.accounts.length; i++) store.accounts[i].id: i};
         final list = inTab.where((a) => (store.showZero || a.balance.abs() > 0.005) && (q.isEmpty || a.name.contains(q))).toList()
-          ..sort((a, b) {
-            switch (store.sort) {
-              case 0:
-                return a.name.compareTo(b.name);
-              case 1:
-                return b.balance.compareTo(a.balance);
-              case 2:
-                return b.last.compareTo(a.last);
-              default:
-                return a.no.compareTo(b.no);
-            }
-          });
+          ..sort((a, b) => store.sort == 4 ? (idx[a.id] ?? 0).compareTo(idx[b.id] ?? 0) : store.cmpFor(store.sort, a, b));
 
         return Scaffold(
           drawer: const AppDrawer(),
@@ -587,7 +622,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                           ]),
                         ),
                       )
-                    : ListView.builder(padding: const EdgeInsets.only(bottom: 90), itemCount: list.length, itemBuilder: (_, i) => _AccTile(list[i])),
+                    : ListView.builder(padding: const EdgeInsets.only(bottom: 90), itemCount: list.length, itemBuilder: (_, i) => _AccTile(list[i], onUp: i > 0 ? () => _move(list, i, -1) : null, onDown: i < list.length - 1 ? () => _move(list, i, 1) : null)),
               ),
             ],
           ),
@@ -630,7 +665,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
 class _AccTile extends StatelessWidget {
   final Account a;
-  const _AccTile(this.a);
+  final VoidCallback? onUp, onDown;
+  const _AccTile(this.a, {this.onUp, this.onDown});
 
   static Widget get _vd => VerticalDivider(width: 1, thickness: 1, indent: 14, endIndent: 14, color: kLine);
 
@@ -646,6 +682,10 @@ class _AccTile extends StatelessWidget {
               push(context, ReportPage(a.id));
             } else if (v == 'edit') {
               push(context, AccountForm(accId: a.id));
+            } else if (v == 'up') {
+              onUp?.call();
+            } else if (v == 'down') {
+              onDown?.call();
             } else if (v == 'del') {
               if (await confirmDelete(context, 'سيتم حذف الحساب «${a.name}» وكل حركاته نهائيًا.')) {
                 store.accounts.removeWhere((x) => x.id == a.id);
@@ -653,10 +693,12 @@ class _AccTile extends StatelessWidget {
               }
             }
           },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'stmt', child: Text('التقرير')),
-            PopupMenuItem(value: 'edit', child: Text('تعديل الحساب')),
-            PopupMenuItem(value: 'del', child: Text('حذف الحساب')),
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'stmt', child: Text('التقرير')),
+            const PopupMenuItem(value: 'edit', child: Text('تعديل الحساب')),
+            if (onUp != null) const PopupMenuItem(value: 'up', child: Text('رفع للأعلى')),
+            if (onDown != null) const PopupMenuItem(value: 'down', child: Text('إنزال للأسفل')),
+            const PopupMenuItem(value: 'del', child: Text('حذف الحساب')),
           ],
         ),
         _vd,
@@ -713,7 +755,7 @@ class _TxBtn extends StatelessWidget {
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
 
-  static const sorts = ['حسب الاسم', 'حسب الرصيد (الأكبر أولًا)', 'حسب آخر حركة', 'حسب تاريخ الإضافة'];
+  static const sorts = ['حسب الاسم', 'حسب الرصيد (الأكبر أولًا)', 'حسب آخر حركة', 'حسب تاريخ الإضافة', 'ترتيب يدوي (اصعد وانزل كما تحب)'];
 
   @override
   Widget build(BuildContext context) {
@@ -747,7 +789,11 @@ class AppDrawer extends StatelessWidget {
               ],
             ),
           );
-          if (r != null) {
+          if (r == 4) {
+            store.toManual();
+            await store.save();
+            nav.push(MaterialPageRoute(builder: (_) => const GBg(ManualOrderPage())));
+          } else if (r != null) {
             store.sort = r;
             await store.save();
           }
@@ -897,9 +943,13 @@ class _ReportPageState extends State<ReportPage> {
   bool searching = false;
   String q = '';
   int type = 0; // 0 الكل ، 1 وارد ، 2 منصرف
-  DateTimeRange? range;
+  String period = 'all';
+  DateTimeRange? custom;
+  int col = 0; // 0 تاريخ ، 1 تفاصيل ، 2 وارد ، 3 منصرف
+  bool asc = true;
 
-  bool get filtered => q.isNotEmpty || type != 0 || range != null;
+  static const periods = {'all': 'كل الفترات', 'today': 'اليوم', 'week': 'هذا الأسبوع', 'month': 'هذا الشهر', 'q3': 'آخر 3 أشهر', 'year': 'هذه السنة', 'custom': 'فترة مخصصة'};
+  static const typeNames = ['الكل', 'وارد', 'منصرف'];
 
   @override
   void dispose() {
@@ -907,111 +957,333 @@ class _ReportPageState extends State<ReportPage> {
     super.dispose();
   }
 
+  DateTimeRange? get range {
+    final n = DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    switch (period) {
+      case 'today':
+        return DateTimeRange(start: today, end: today);
+      case 'week':
+        return DateTimeRange(start: DateTime(n.year, n.month, n.day - (n.weekday + 1) % 7), end: today);
+      case 'month':
+        return DateTimeRange(start: DateTime(n.year, n.month, 1), end: today);
+      case 'q3':
+        return DateTimeRange(start: DateTime(n.year, n.month - 2, 1), end: today);
+      case 'year':
+        return DateTimeRange(start: DateTime(n.year, 1, 1), end: today);
+      case 'custom':
+        return custom;
+      default:
+        return null;
+    }
+  }
+
+  bool get filtered => q.isNotEmpty || type != 0 || period != 'all';
+
   void _reset() => setState(() {
         q = '';
         type = 0;
-        range = null;
+        period = 'all';
+        custom = null;
         searching = false;
         sc.clear();
       });
 
-  Future<void> _filter() async {
+  List<Tx> _rows(Account a) {
+    final r = range;
+    final qq = westernDigits(q);
+    final list = a.txs.where((t) {
+      if (type == 1 && !t.inc) return false;
+      if (type == 2 && t.inc) return false;
+      if (r != null) {
+        final d = DateTime(t.date.year, t.date.month, t.date.day);
+        if (d.isBefore(r.start) || d.isAfter(r.end)) return false;
+      }
+      if (qq.isEmpty) return true;
+      return t.note.contains(q) || _rptDate.format(t.date).contains(qq) || fnum(t.amount).contains(qq) || t.amount.toString().contains(qq);
+    }).toList();
+    list.sort((x, y) {
+      int c;
+      switch (col) {
+        case 1:
+          c = x.note.compareTo(y.note);
+          break;
+        case 2:
+          c = (x.inc ? x.amount : 0.0).compareTo(y.inc ? y.amount : 0.0);
+          break;
+        case 3:
+          c = (x.inc ? 0.0 : x.amount).compareTo(y.inc ? 0.0 : y.amount);
+          break;
+        default:
+          c = x.date.compareTo(y.date);
+          if (c == 0) c = x.no.compareTo(y.no);
+      }
+      return asc ? c : -c;
+    });
+    return list;
+  }
+
+  String _text(Account a, List<Tx> rows) {
+    double inc = 0, dec = 0;
+    for (final t in rows) {
+      if (t.inc) {
+        inc += t.amount;
+      } else {
+        dec += t.amount;
+      }
+    }
+    final b = StringBuffer()
+      ..writeln('ديوني — تقرير حساب: ${a.name}')
+      ..writeln(a.debtor ? 'النوع: مدينون' : 'النوع: دائنون')
+      ..writeln('تاريخ التقرير: ${fdt(DateTime.now())}')
+      ..writeln('')
+      ..writeln('التاريخ | التفاصيل | وارد | منصرف');
+    for (final t in rows) {
+      b.writeln('${_rptDate.format(t.date)} | ${t.note.isEmpty ? '-' : t.note} | ${fnum(t.inc ? t.amount : 0)} | ${fnum(t.inc ? 0 : t.amount)}');
+    }
+    b
+      ..writeln('')
+      ..writeln('إجمالي الوارد: ${fnum(inc)} ${store.currency}')
+      ..writeln('إجمالي المنصرف: ${fnum(dec)} ${store.currency}')
+      ..writeln('الرصيد: ${fnum(inc - dec)} ${store.currency}');
+    return b.toString();
+  }
+
+  String _csv(List<Tx> rows) {
+    String esc(String v) => '"${v.replaceAll('"', '""')}"';
+    final b = StringBuffer('\uFEFF')..writeln('التاريخ,الوقت,التفاصيل,وارد,منصرف,رقم القيد');
+    for (final t in rows) {
+      b.writeln([_rptDate.format(t.date), hasTime(t.date) ? ftime(t.date) : '', esc(t.note), t.inc ? t.amount : 0, t.inc ? 0 : t.amount, t.no].join(','));
+    }
+    return b.toString();
+  }
+
+  Future<void> _share(Account a, List<Tx> rows) async {
+    try {
+      await Share.share(_text(a, rows), subject: 'تقرير ${a.name}');
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت المشاركة');
+    }
+  }
+
+  Future<void> _copy(Account a, List<Tx> rows) async {
+    await Clipboard.setData(ClipboardData(text: _text(a, rows)));
+    if (mounted) toast(context, 'تم نسخ التقرير');
+  }
+
+  Future<void> _exportCsv(Account a, List<Tx> rows) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final stamp = DateFormat('yyyyMMdd_HHmm', 'en').format(DateTime.now());
+      final f = File('${dir.path}/dyooni_report_$stamp.csv');
+      await f.writeAsString(_csv(rows));
+      await Share.shareXFiles([XFile(f.path, mimeType: 'text/csv')], subject: 'تقرير ${a.name}');
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر تصدير الملف');
+    }
+  }
+
+  Future<void> _settle(Account a) async {
+    final bal = a.balance;
+    if (bal.abs() < 0.005) {
+      toast(context, 'الرصيد صفر بالفعل');
+      return;
+    }
+    final inc = bal < 0;
+    if (!await confirm(context, 'تسديد كامل', 'سيُسجَّل ${inc ? 'وارد' : 'منصرف'} بقيمة ${fnum(bal.abs())} ${store.currency} لتصفير الرصيد. هل تريد المتابعة؟', ok: 'تسديد')) return;
+    a.txs.add(Tx(id: uid(), no: store.nextTxNo, inc: inc, amount: bal.abs(), date: DateTime.now(), note: 'تسديد كامل'));
+    await store.save();
+    if (mounted) toast(context, 'تم تسديد الرصيد بالكامل');
+  }
+
+  Future<void> _filterSheet() async {
     var t = type;
-    DateTimeRange? r = range;
-    const names = ['الكل', 'وارد', 'منصرف'];
-    final ok = await showDialog<bool>(
+    var p = period;
+    DateTimeRange? c = custom;
+    final ok = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('تصفية التقرير'),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 8, children: [
-              for (var i = 0; i < names.length; i++) ChoiceChip(label: Text(names[i]), selected: t == i, onSelected: (_) => setS(() => t = i)),
+        builder: (ctx, setS) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('تصفية التقرير', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 14),
+              Text('نوع الحركة', style: TextStyle(color: kMuted)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, children: [
+                for (var i = 0; i < typeNames.length; i++) ChoiceChip(label: Text(typeNames[i]), selected: t == i, onSelected: (_) => setS(() => t = i)),
+              ]),
+              const SizedBox(height: 14),
+              Text('الفترة', style: TextStyle(color: kMuted)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                for (final e in periods.entries)
+                  ChoiceChip(
+                    label: Text(e.key == 'custom' && p == 'custom' && c != null ? '${fdate(c!.start)} - ${fdate(c!.end)}' : e.value),
+                    selected: p == e.key,
+                    onSelected: (_) async {
+                      if (e.key == 'custom') {
+                        final r = await showDateRangePicker(context: ctx, firstDate: DateTime(2000), lastDate: DateTime(2100), initialDateRange: c);
+                        if (r != null) {
+                          setS(() {
+                            c = r;
+                            p = 'custom';
+                          });
+                        }
+                      } else {
+                        setS(() => p = e.key);
+                      }
+                    },
+                  ),
+              ]),
+              const SizedBox(height: 18),
+              Row(children: [
+                Expanded(
+                    child: OutlinedButton(
+                        onPressed: () {
+                          t = 0;
+                          p = 'all';
+                          c = null;
+                          Navigator.pop(ctx, true);
+                        },
+                        child: const Text('إعادة ضبط'))),
+                const SizedBox(width: 10),
+                Expanded(child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تطبيق'))),
+              ]),
             ]),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final p = await showDateRangePicker(context: ctx, firstDate: DateTime(2000), lastDate: DateTime(2100), initialDateRange: r);
-                if (p != null) setS(() => r = p);
-              },
-              icon: const Icon(Icons.date_range),
-              label: Text(r == null ? 'كل الفترات' : '${fdate(r!.start)} - ${fdate(r!.end)}'),
-            ),
-          ]),
-          actions: [
-            TextButton(
-                onPressed: () {
-                  t = 0;
-                  r = null;
-                  Navigator.pop(ctx, true);
-                },
-                child: const Text('إعادة ضبط')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تطبيق')),
-          ],
+          ),
         ),
       ),
     );
     if (ok == true) {
       setState(() {
         type = t;
-        range = r;
+        period = p;
+        custom = c;
       });
     }
   }
 
-  Widget _h(String t, int flex) => Expanded(
+  void _rowSheet(Account a, Tx t) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${t.inc ? 'وارد' : 'منصرف'}: ${fnum(t.amount)} ${store.currency}', textDirection: TextDirection.ltr, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: t.inc ? kGreen : kRed)),
+            const SizedBox(height: 10),
+            Text('التاريخ: ${fdt(t.date)}'),
+            const SizedBox(height: 4),
+            Text('رقم القيد: ${t.no}'),
+            if (t.note.isNotEmpty) ...[const SizedBox(height: 4), Text('التفاصيل: ${t.note}')],
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    push(context, TxPage(a.id, t.inc, txId: t.id));
+                  },
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('تعديل'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    if (await confirmDelete(context, 'سيتم حذف هذه الحركة نهائيًا.')) {
+                      a.txs.removeWhere((x) => x.id == t.id);
+                      await store.save();
+                    }
+                  },
+                  icon: Icon(Icons.delete_outline, color: kRed),
+                  label: Text('حذف', style: TextStyle(color: kRed)),
+                ),
+              ),
+            ]),
+            if (t.note.isNotEmpty)
+              TextButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: t.note));
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) toast(context, 'تم نسخ التفاصيل');
+                },
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                label: const Text('نسخ التفاصيل'),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  PopupMenuItem<String> _mi(String v, IconData i, String t, {Color? color}) =>
+      PopupMenuItem<String>(value: v, child: Row(children: [Icon(i, size: 20, color: color), const SizedBox(width: 10), Text(t, style: TextStyle(color: color))]));
+
+  Widget _h(String t, int flex, int c) => Expanded(
         flex: flex,
-        child: Container(
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(color: store.glass ? kFill : null, border: Border.all(color: kLine3, width: 1.5)),
-          child: Text(t, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        child: InkWell(
+          onTap: () => setState(() {
+            if (col == c) {
+              asc = !asc;
+            } else {
+              col = c;
+              asc = c <= 1;
+            }
+          }),
+          child: Container(
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            decoration: BoxDecoration(color: store.glass ? kFill : null, border: Border.all(color: kLine3, width: 1.5)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(t, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              if (col == c) Icon(asc ? Icons.arrow_upward : Icons.arrow_downward, size: 14),
+            ]),
+          ),
         ),
       );
 
   Widget _c(int flex, Widget child) => Expanded(flex: flex, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10), child: Center(child: child)));
 
-  Widget _f(int flex, String label, String v, Color c) => Expanded(
+  Widget _f(int flex, String label, String v, Color c, int t) => Expanded(
         flex: flex,
-        child: Container(
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          decoration: BoxDecoration(border: Border.all(color: kLine3, width: 1.5)),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(label, style: TextStyle(fontSize: 11, color: kMuted)),
-            numText(v, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c)),
-          ]),
+        child: InkWell(
+          onTap: () => setState(() => type = type == t ? 0 : t),
+          child: Container(
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            decoration: BoxDecoration(border: Border.all(color: type == t ? c : kLine3, width: type == t ? 2.5 : 1.5)),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(label, style: TextStyle(fontSize: 11, color: kMuted)),
+              numText(v, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c)),
+            ]),
+          ),
         ),
       );
 
-  Widget _vs() => VerticalDivider(width: 1, thickness: 1, color: kLine);
-
   Widget _row(Account a, Tx t) => InkWell(
-        onTap: () => push(context, TxPage(a.id, t.inc, txId: t.id)),
-        onLongPress: () async {
-          if (await confirmDelete(context, 'سيتم حذف هذه الحركة نهائيًا.')) {
-            a.txs.removeWhere((x) => x.id == t.id);
-            await store.save();
-          }
-        },
+        onTap: () => _rowSheet(a, t),
         child: Container(
-          constraints: const BoxConstraints(minHeight: 50),
+          constraints: const BoxConstraints(minHeight: 48),
           decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kLine3, width: 2))),
-          child: IntrinsicHeight(
-              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: Row(children: [
             _c(
                 3,
                 Column(mainAxisSize: MainAxisSize.min, children: [
                   numText(_rptDate.format(t.date), style: TextStyle(fontSize: 16, color: kName)),
                   if (hasTime(t.date)) Text(ftime(t.date), style: TextStyle(fontSize: 11, color: kMuted)),
                 ])),
-            _vs(),
             _c(3, Text(t.note, textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: kName))),
-            _vs(),
             _c(2, numText(fnum(t.inc ? t.amount : 0), style: TextStyle(fontSize: 17, color: kGreen))),
-            _vs(),
             _c(2, numText(fnum(t.inc ? 0 : t.amount), style: TextStyle(fontSize: 17, color: kRed))),
-          ])),
+          ]),
         ),
       );
 
@@ -1022,19 +1294,7 @@ class _ReportPageState extends State<ReportPage> {
       builder: (context, _) {
         final a = findAcc(widget.id);
         if (a == null) return const Scaffold(body: Center(child: Text('تم حذف هذا الحساب')));
-        final rows = a.txs.where((t) {
-          if (type == 1 && !t.inc) return false;
-          if (type == 2 && t.inc) return false;
-          if (range != null) {
-            final d = DateTime(t.date.year, t.date.month, t.date.day);
-            if (d.isBefore(range!.start) || d.isAfter(range!.end)) return false;
-          }
-          return q.isEmpty || t.note.contains(q);
-        }).toList()
-          ..sort((x, y) {
-            final c = x.date.compareTo(y.date);
-            return c != 0 ? c : x.no.compareTo(y.no);
-          });
+        final rows = _rows(a);
         double inc = 0, dec = 0;
         for (final t in rows) {
           if (t.inc) {
@@ -1044,16 +1304,20 @@ class _ReportPageState extends State<ReportPage> {
           }
         }
         final bal = inc - dec;
+        final desc = [if (type != 0) typeNames[type], if (period != 'all') periods[period] ?? '', if (q.isNotEmpty) 'بحث: $q'].join(' • ');
 
         return Scaffold(
           appBar: AppBar(
             title: searching
-                ? TextField(controller: sc, autofocus: true, decoration: const InputDecoration(hintText: 'بحث في التفاصيل', border: InputBorder.none), onChanged: (v) => setState(() => q = v.trim()))
-                : Text(a.name),
+                ? TextField(controller: sc, autofocus: true, decoration: const InputDecoration(hintText: 'بحث: تفاصيل أو تاريخ أو مبلغ', border: InputBorder.none), onChanged: (v) => setState(() => q = v.trim()))
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(a.name),
+                    Text('${rows.length} حركة', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w400, color: kMuted)),
+                  ]),
             actions: [
               IconButton(
                 tooltip: searching ? 'إغلاق البحث' : 'بحث',
-                icon: Icon(searching ? Icons.close : Icons.search),
+                icon: Icon(searching ? Icons.close : Icons.search, color: q.isNotEmpty ? kOrange : null),
                 onPressed: () => setState(() {
                   searching = !searching;
                   if (!searching) {
@@ -1062,24 +1326,52 @@ class _ReportPageState extends State<ReportPage> {
                   }
                 }),
               ),
-              IconButton(tooltip: 'تصفية', icon: Icon(Icons.filter_alt_outlined, color: (type != 0 || range != null) ? kOrange : null), onPressed: _filter),
+              IconButton(tooltip: 'تصفية', icon: Icon(Icons.filter_alt_outlined, color: (type != 0 || period != 'all') ? kOrange : null), onPressed: _filterSheet),
               PopupMenuButton<bool>(
                 tooltip: 'إضافة حركة',
                 icon: const Icon(Icons.add),
-                onSelected: (inc) => push(context, TxPage(a.id, inc)),
-                itemBuilder: (_) => const [PopupMenuItem(value: true, child: Text('وارد')), PopupMenuItem(value: false, child: Text('منصرف'))],
+                onSelected: (isInc) => push(context, TxPage(a.id, isInc)),
+                itemBuilder: (_) => [
+                  PopupMenuItem<bool>(value: true, child: Row(children: [Icon(Icons.add_circle_outline, color: kGreen), const SizedBox(width: 10), const Text('وارد')])),
+                  PopupMenuItem<bool>(value: false, child: Row(children: [Icon(Icons.remove_circle_outline, color: kRed), const SizedBox(width: 10), const Text('منصرف')])),
+                ],
               ),
               PopupMenuButton<String>(
+                tooltip: 'المزيد',
                 onSelected: (v) async {
-                  if (v == 'edit') {
-                    push(context, AccountForm(accId: a.id));
-                  } else if (await confirmDelete(context, 'سيتم حذف الحساب «${a.name}» وكل حركاته نهائيًا.')) {
-                    store.accounts.removeWhere((x) => x.id == a.id);
-                    await store.save();
-                    if (context.mounted) Navigator.pop(context);
+                  switch (v) {
+                    case 'share':
+                      await _share(a, rows);
+                      break;
+                    case 'copy':
+                      await _copy(a, rows);
+                      break;
+                    case 'csv':
+                      await _exportCsv(a, rows);
+                      break;
+                    case 'settle':
+                      await _settle(a);
+                      break;
+                    case 'edit':
+                      push(context, AccountForm(accId: a.id));
+                      break;
+                    default:
+                      if (await confirmDelete(context, 'سيتم حذف الحساب «${a.name}» وكل حركاته نهائيًا.')) {
+                        store.accounts.removeWhere((x) => x.id == a.id);
+                        await store.save();
+                        if (context.mounted) Navigator.pop(context);
+                      }
                   }
                 },
-                itemBuilder: (_) => const [PopupMenuItem(value: 'edit', child: Text('تعديل الحساب')), PopupMenuItem(value: 'del', child: Text('حذف الحساب'))],
+                itemBuilder: (_) => [
+                  _mi('share', Icons.share_outlined, 'مشاركة التقرير'),
+                  _mi('copy', Icons.copy_outlined, 'نسخ التقرير'),
+                  _mi('csv', Icons.table_chart_outlined, 'تصدير CSV (إكسل)'),
+                  const PopupMenuDivider(),
+                  _mi('settle', Icons.done_all, 'تسديد كامل'),
+                  _mi('edit', Icons.edit_outlined, 'تعديل الحساب'),
+                  _mi('del', Icons.delete_outline, 'حذف الحساب', color: kRed),
+                ],
               ),
             ],
           ),
@@ -1089,19 +1381,37 @@ class _ReportPageState extends State<ReportPage> {
                 color: kFill,
                 padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
                 child: Row(children: [
-                  const Expanded(child: Text('تصفية مفعّلة')),
+                  Icon(Icons.filter_alt, size: 16, color: kOrange),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(desc, maxLines: 1, overflow: TextOverflow.ellipsis)),
                   TextButton(onPressed: _reset, child: const Text('إلغاء التصفية')),
                 ]),
               ),
-            Row(children: [_h('التاريخ', 3), const SizedBox(width: 1), _h('التفاصيل', 3), const SizedBox(width: 1), _h('وارد', 2), const SizedBox(width: 1), _h('منصرف', 2)]),
+            Row(children: [_h('التاريخ', 3, 0), const SizedBox(width: 1), _h('التفاصيل', 3, 1), const SizedBox(width: 1), _h('وارد', 2, 2), const SizedBox(width: 1), _h('منصرف', 2, 3)]),
+            const SizedBox(height: 8),
             Expanded(
               child: rows.isEmpty
-                  ? Center(child: Text(filtered ? 'لا توجد حركات مطابقة للتصفية.' : 'لا توجد حركات بعد.\nاضغط + لإضافة وارد أو منصرف.', textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.6)))
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Text(filtered ? 'لا توجد حركات مطابقة للتصفية.' : 'لا توجد حركات بعد.', textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.6)),
+                          const SizedBox(height: 16),
+                          if (filtered)
+                            OutlinedButton.icon(onPressed: _reset, icon: const Icon(Icons.filter_alt_off_outlined), label: const Text('إلغاء التصفية'))
+                          else
+                            Wrap(spacing: 10, runSpacing: 8, alignment: WrapAlignment.center, children: [
+                              FilledButton.icon(onPressed: () => push(context, TxPage(a.id, true)), icon: const Icon(Icons.add), label: const Text('إضافة وارد')),
+                              OutlinedButton.icon(onPressed: () => push(context, TxPage(a.id, false)), icon: const Icon(Icons.remove), label: const Text('إضافة منصرف')),
+                            ]),
+                        ]),
+                      ),
+                    )
                   : ListView.builder(
                       itemCount: rows.length + 1,
                       itemBuilder: (_, i) => i < rows.length
                           ? _row(a, rows[i])
-                          : Padding(padding: const EdgeInsets.all(16), child: Text('اضغط على الحركة لتعديلها، واضغط مطولًا لحذفها.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted))),
+                          : Padding(padding: const EdgeInsets.all(16), child: Text('اضغط على أي حركة لتعديلها أو حذفها، واضغط على عنوان العمود لترتيبه.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted))),
                     ),
             ),
           ]),
@@ -1111,11 +1421,20 @@ class _ReportPageState extends State<ReportPage> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(children: [
-                  Expanded(flex: 6, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: numText('الرصيد: ${fnum(bal)} ${store.currency}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: bal.abs() < 0.005 ? Colors.grey : (a.debtor ? kGreen : kOrange))))),
+                  Expanded(
+                    flex: 6,
+                    child: InkWell(
+                      onTap: filtered ? _reset : null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: numText('الرصيد: ${fnum(bal)} ${store.currency}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: bal.abs() < 0.005 ? Colors.grey : (a.debtor ? kGreen : kOrange))),
+                      ),
+                    ),
+                  ),
                   const SizedBox(width: 1),
-                  _f(2, 'وارد', fnum(inc), kGreen),
+                  _f(2, 'وارد', fnum(inc), kGreen, 1),
                   const SizedBox(width: 1),
-                  _f(2, 'منصرف', fnum(dec), kRed),
+                  _f(2, 'منصرف', fnum(dec), kRed, 2),
                 ]),
               ),
             ),
@@ -1699,6 +2018,83 @@ class _ThemeChoice extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+// ───────────────────────── الترتيب اليدوي للحسابات ─────────────────────────
+
+class ManualOrderPage extends StatefulWidget {
+  const ManualOrderPage({super.key});
+  @override
+  State<ManualOrderPage> createState() => _ManualOrderPageState();
+}
+
+class _ManualOrderPageState extends State<ManualOrderPage> {
+  @override
+  void initState() {
+    super.initState();
+    store.toManual();
+    WidgetsBinding.instance.addPostFrameCallback((_) => store.save());
+  }
+
+  Future<void> _swap(int i, int j) async {
+    if (j < 0 || j >= store.accounts.length) return;
+    final t = store.accounts[i];
+    store.accounts[i] = store.accounts[j];
+    store.accounts[j] = t;
+    await store.save();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final n = store.accounts.length;
+        return Scaffold(
+          appBar: AppBar(title: const Text('ترتيب الحسابات')),
+          body: n == 0
+              ? Center(child: Text('لا توجد حسابات لترتيبها.', style: TextStyle(color: kMuted)))
+              : Column(children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: Text('اسحب المقبض ≡ أو استخدم الأسهم لرفع الحساب أو إنزاله. هذا الترتيب اليدوي هو المعتمد في القائمة الرئيسية.', style: TextStyle(color: kMuted, height: 1.5)),
+                  ),
+                  Expanded(
+                    child: ReorderableListView.builder(
+                      buildDefaultDragHandles: false,
+                      padding: const EdgeInsets.only(bottom: 24),
+                      itemCount: n,
+                      onReorder: (o, nw) async {
+                        if (nw > o) nw--;
+                        final x = store.accounts.removeAt(o);
+                        store.accounts.insert(nw, x);
+                        await store.save();
+                      },
+                      itemBuilder: (ctx, i) {
+                        final a = store.accounts[i];
+                        return Card(
+                          key: ValueKey(a.id),
+                          elevation: 0,
+                          color: kCard,
+                          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          child: ListTile(
+                            leading: ReorderableDragStartListener(index: i, child: Padding(padding: const EdgeInsets.all(8), child: Icon(Icons.drag_handle, color: kMuted))),
+                            title: Text('${i + 1}. ${a.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Text('${a.debtor ? 'مدينون' : 'دائنون'}  •  ${fnum(a.balance)} ${store.currency}', textDirection: TextDirection.rtl),
+                            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                              IconButton(tooltip: 'اصعد', icon: const Icon(Icons.keyboard_arrow_up), onPressed: i > 0 ? () => _swap(i, i - 1) : null),
+                              IconButton(tooltip: 'انزل', icon: const Icon(Icons.keyboard_arrow_down), onPressed: i < n - 1 ? () => _swap(i, i + 1) : null),
+                            ]),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ]),
+        );
+      },
     );
   }
 }
