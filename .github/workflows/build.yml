@@ -29,13 +29,23 @@ jobs:
           cp -r /tmp/lib_bak lib
           sed -i 's/android:label="[^"]*"/android:label="ديوني"/' android/app/src/main/AndroidManifest.xml
 
-      - name: Download IBM Plex Sans Arabic font
+      - name: Download Arabic fonts
         run: |
           mkdir -p assets/fonts
+          get() {
+            f="$2"
+            if [ -s "assets/fonts/$f" ]; then return 0; fi
+            curl -fsSL --retry 3 -o "assets/fonts/$f" "https://raw.githubusercontent.com/google/fonts/main/ofl/$1/$f" \
+              || curl -fsSL --retry 3 -o "assets/fonts/$f" "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/$1/$f" \
+              || { rm -f "assets/fonts/$f"; return 1; }
+          }
           for w in Regular Medium SemiBold Bold; do
-            f=IBMPlexSansArabic-$w.ttf
-            [ -s assets/fonts/$f ] || curl -fsSL --retry 3 -o assets/fonts/$f "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/$f" || curl -fsSL --retry 3 -o assets/fonts/$f "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ibmplexsansarabic/$f"
+            get ibmplexsansarabic "IBMPlexSansArabic-$w.ttf" || { echo "IBM Plex font download failed"; exit 1; }
           done
+          base=assets/fonts/IBMPlexSansArabic-Regular.ttf
+          for w in Regular Medium Bold ExtraBold; do get tajawal "Tajawal-$w.ttf" || cp "$base" "assets/fonts/Tajawal-$w.ttf"; done
+          for w in Light Regular Bold ExtraBold; do get almarai "Almarai-$w.ttf" || cp "$base" "assets/fonts/Almarai-$w.ttf"; done
+          for w in Regular Bold; do get amiri "Amiri-$w.ttf" || cp "$base" "assets/fonts/Amiri-$w.ttf"; done
           ls -la assets/fonts
 
       - run: flutter pub get

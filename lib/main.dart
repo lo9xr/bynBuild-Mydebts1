@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -119,6 +120,9 @@ class Store extends ChangeNotifier {
   List<String> groups = [], tags = [];
   int sort = 0;
   int theme = 0;
+  int font = 0;
+  int glassLevel = 1;
+  bool glass = false;
   bool showZero = true;
   String? groupFilter;
   final String currency = 'د.ع';
@@ -130,6 +134,9 @@ class Store extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     sort = p.getInt('sort') ?? 0;
     theme = p.getInt('theme') ?? 0;
+    font = p.getInt('font') ?? 0;
+    glassLevel = p.getInt('glassLevel') ?? 1;
+    glass = p.getBool('glass') ?? false;
     showZero = p.getBool('showZero') ?? true;
     try {
       String? raw = p.getString('data');
@@ -162,6 +169,9 @@ class Store extends ChangeNotifier {
     await p.setString('data', exportJson());
     await p.setInt('sort', sort);
     await p.setInt('theme', theme);
+    await p.setInt('font', font);
+    await p.setInt('glassLevel', glassLevel);
+    await p.setBool('glass', glass);
     await p.setBool('showZero', showZero);
     try {
       await (await autoFile()).writeAsString(exportJson());
@@ -305,7 +315,7 @@ const kPals = <Pal>[
 ];
 
 Pal get pal => kPals[store.theme.clamp(0, kPals.length - 1)];
-Color get kCard => pal.card;
+Color get kCard => store.glass ? (pal.b == Brightness.dark ? Colors.white.withOpacity(_gFill) : Colors.white.withOpacity(0.5 + _gFill)) : pal.card;
 Color get kName => pal.name;
 Color get kGreen => pal.green;
 Color get kRed => pal.red;
@@ -317,24 +327,125 @@ Color get kLine3 => pal.line3;
 Color get kMuted => pal.muted;
 Color get kText => pal.text;
 
-ThemeData buildTheme(Pal p) => ThemeData(
+ThemeData buildTheme(Pal p, bool glass, String? family) => ThemeData(
       useMaterial3: true,
-      fontFamily: 'IBMPlexSansArabic',
+      fontFamily: family,
       brightness: p.b,
       colorScheme: ColorScheme.fromSeed(seedColor: p.seed, brightness: p.b, surface: p.bg),
       scaffoldBackgroundColor: p.bg,
-      appBarTheme: AppBarTheme(centerTitle: false, backgroundColor: p.bar, foregroundColor: p.text, surfaceTintColor: Colors.transparent),
+      appBarTheme: AppBarTheme(centerTitle: false, backgroundColor: glass ? p.bar.withOpacity(0.55) : p.bar, foregroundColor: p.text, surfaceTintColor: Colors.transparent, scrolledUnderElevation: 0),
       drawerTheme: DrawerThemeData(backgroundColor: p.drawer),
       dialogTheme: DialogTheme(backgroundColor: p.dialog),
       popupMenuTheme: PopupMenuThemeData(color: p.dialog, surfaceTintColor: Colors.transparent),
+      chipTheme: glass ? ChipThemeData(backgroundColor: p.text.withOpacity(0.08), side: BorderSide(color: p.text.withOpacity(0.22)), shape: const StadiumBorder(), labelStyle: TextStyle(color: p.text)) : null,
       dividerColor: p.line,
       inputDecorationTheme: InputDecorationTheme(border: OutlineInputBorder(borderRadius: BorderRadius.circular(10))),
     );
 
-final _themes = <int, ThemeData>{};
-ThemeData themeFor(int i) => _themes.putIfAbsent(i, () => buildTheme(kPals[i]));
+class FontOpt {
+  final String name;
+  final String? family;
+  const FontOpt(this.name, this.family);
+}
 
-void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => w));
+const kFonts = <FontOpt>[
+  FontOpt('IBM Plex Sans Arabic', 'IBMPlexSansArabic'),
+  FontOpt('Tajawal — تجوال', 'Tajawal'),
+  FontOpt('Almarai — المراعي', 'Almarai'),
+  FontOpt('Amiri — أميري (نسخ كلاسيكي)', 'Amiri'),
+  FontOpt('خط الهاتف (الافتراضي للنظام)', 'sans-serif'),
+];
+
+final _themes = <int, ThemeData>{};
+ThemeData themeFor() {
+  final t = store.theme.clamp(0, kPals.length - 1);
+  final f = store.font.clamp(0, kFonts.length - 1);
+  return _themes.putIfAbsent(t * 100 + (store.glass ? 10 : 0) + f, () => buildTheme(kPals[t], store.glass, kFonts[f].family));
+}
+
+// ───────────────────────── الزجاج الشفاف ─────────────────────────
+
+bool get _dark => pal.b == Brightness.dark;
+double get _gFill => const [0.07, 0.12, 0.20][store.glassLevel.clamp(0, 2)];
+double get _gBlur => const [6.0, 12.0, 20.0][store.glassLevel.clamp(0, 2)];
+
+BoxDecoration glassDeco({double radius = 16, bool circle = false}) {
+  final f = _gFill;
+  return BoxDecoration(
+    shape: circle ? BoxShape.circle : BoxShape.rectangle,
+    borderRadius: circle ? null : BorderRadius.circular(radius),
+    gradient: LinearGradient(
+      begin: Alignment.topRight,
+      end: Alignment.bottomLeft,
+      colors: _dark ? [Colors.white.withOpacity(f + 0.07), Colors.white.withOpacity(f * 0.5)] : [Colors.white.withOpacity(0.55 + f), Colors.white.withOpacity(0.28 + f)],
+    ),
+    border: Border.all(color: _dark ? Colors.white.withOpacity(0.20) : Colors.white.withOpacity(0.9), width: 1),
+  );
+}
+
+/// حاوية زجاجية: ضبابية خلفية + تدرج شفاف + حدّ لامع + ظلّ/توهّج
+Widget glassBox({required Widget child, double radius = 16, Color? glow, bool circle = false}) {
+  final clipped = BackdropFilter(
+    filter: ImageFilter.blur(sigmaX: _gBlur, sigmaY: _gBlur),
+    child: DecoratedBox(decoration: glassDeco(radius: radius, circle: circle), child: child),
+  );
+  return DecoratedBox(
+    decoration: BoxDecoration(
+      shape: circle ? BoxShape.circle : BoxShape.rectangle,
+      borderRadius: circle ? null : BorderRadius.circular(radius),
+      boxShadow: [BoxShadow(color: (glow ?? Colors.black).withOpacity(_dark ? 0.30 : 0.12), blurRadius: 18, offset: const Offset(0, 6))],
+    ),
+    child: circle ? ClipOval(child: clipped) : ClipRRect(borderRadius: BorderRadius.circular(radius), child: clipped),
+  );
+}
+
+Widget gIcon(IconData i, {Color? color}) => store.glass
+    ? glassBox(radius: 12, glow: color, child: SizedBox(width: 38, height: 38, child: Icon(i, size: 20, color: color ?? kMuted)))
+    : Icon(i, color: color ?? kMuted);
+
+/// خلفية كل شاشة: لون ثابت، أو تدرج مع بقع ضوئية عند تفعيل الزجاج
+class GBg extends StatelessWidget {
+  final Widget child;
+  const GBg(this.child, {super.key});
+
+  static const _grads = <List<Color>>[
+    [Color(0xFF0A0A0F), Color(0xFF1C0A10)],
+    [Color(0xFFE8EEFF), Color(0xFFFFEEF0)],
+    [Color(0xFF2B0709), Color(0xFF5A0F14)],
+  ];
+
+  Widget _orb(double d, Color c, double o) => IgnorePointer(
+        child: Container(width: d, height: d, decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [c.withOpacity(o), c.withOpacity(0)]))),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final p = pal;
+        Widget bg;
+        if (!store.glass) {
+          bg = ColoredBox(color: p.bg);
+        } else {
+          final k = p.b == Brightness.dark ? 1.0 : 0.6;
+          bg = Stack(fit: StackFit.expand, children: [
+            DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: _grads[store.theme.clamp(0, 2)]))),
+            Positioned(top: -90, right: -70, child: _orb(300, kBrand, 0.55 * k)),
+            Positioned(bottom: 140, left: -110, child: _orb(340, const Color(0xFF2962FF), 0.32 * k)),
+            Positioned(bottom: -70, right: -50, child: _orb(260, const Color(0xFFFFB300), 0.20 * k)),
+          ]);
+        }
+        return Theme(
+          data: Theme.of(context).copyWith(scaffoldBackgroundColor: Colors.transparent),
+          child: Stack(fit: StackFit.expand, children: [bg, child]),
+        );
+      },
+    );
+  }
+}
+
+void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => GBg(w)));
 
 // ───────────────────────── التطبيق ─────────────────────────
 
@@ -357,8 +468,8 @@ class DebtApp extends StatelessWidget {
         locale: const Locale('ar'),
         supportedLocales: const [Locale('ar')],
         localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
-        theme: themeFor(store.theme.clamp(0, kPals.length - 1)),
-        home: const HomePage(),
+        theme: themeFor(),
+        home: const GBg(HomePage()),
       ),
     );
   }
@@ -503,7 +614,14 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               ),
             ),
           ),
-          floatingActionButton: FloatingActionButton(tooltip: 'إضافة حساب جديد', onPressed: () => push(context, const AccountForm()), child: const Icon(Icons.person_add_alt_1)),
+          floatingActionButton: FloatingActionButton(
+            tooltip: 'إضافة حساب جديد',
+            onPressed: () => push(context, const AccountForm()),
+            backgroundColor: store.glass ? kBrand.withOpacity(0.55) : null,
+            elevation: store.glass ? 0 : null,
+            shape: store.glass ? CircleBorder(side: BorderSide(color: Colors.white.withOpacity(0.45))) : null,
+            child: const Icon(Icons.person_add_alt_1),
+          ),
         );
       },
     );
@@ -521,10 +639,7 @@ class _AccTile extends StatelessWidget {
     final bal = a.balance;
     final zero = bal.abs() < 0.005;
     final c = zero ? Colors.grey : (a.debtor ? kGreen : kOrange);
-    return Container(
-      height: 92,
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kLine))),
-      child: Row(children: [
+    final row = Row(children: [
         PopupMenuButton<String>(
           onSelected: (v) async {
             if (v == 'stmt') {
@@ -565,8 +680,9 @@ class _AccTile extends StatelessWidget {
         _TxBtn(Icons.add, kGreen, 'وارد', () => push(context, TxPage(a.id, true))),
         _vd,
         _TxBtn(Icons.remove, kRed, 'منصرف', () => push(context, TxPage(a.id, false))),
-      ]),
-    );
+      ]);
+    if (!store.glass) return Container(height: 92, decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kLine))), child: row);
+    return Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5), child: glassBox(radius: 18, child: SizedBox(height: 82, child: row)));
   }
 }
 
@@ -578,7 +694,18 @@ class _TxBtn extends StatelessWidget {
   const _TxBtn(this.icon, this.color, this.tip, this.onTap);
 
   @override
-  Widget build(BuildContext context) => SizedBox(width: 66, child: IconButton(tooltip: tip, onPressed: onTap, icon: Icon(icon, size: 38, color: color)));
+  Widget build(BuildContext context) {
+    if (!store.glass) return SizedBox(width: 66, child: IconButton(tooltip: tip, onPressed: onTap, icon: Icon(icon, size: 38, color: color)));
+    return SizedBox(
+      width: 66,
+      child: Center(
+        child: Tooltip(
+          message: tip,
+          child: GestureDetector(onTap: onTap, child: glassBox(circle: true, glow: color, child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 28, color: color)))),
+        ),
+      ),
+    );
+  }
 }
 
 // ───────────────────────── القائمة الجانبية ─────────────────────────
@@ -591,14 +718,13 @@ class AppDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final nav = Navigator.of(context);
-    Widget item(IconData i, String t, VoidCallback f) => ListTile(leading: Icon(i, color: kMuted), title: Text(t), onTap: () {
+    Widget item(IconData i, String t, VoidCallback f) => ListTile(leading: gIcon(i), title: Text(t), onTap: () {
           nav.pop();
           f();
         });
-    void go(Widget w) => nav.push(MaterialPageRoute(builder: (_) => w));
+    void go(Widget w) => nav.push(MaterialPageRoute(builder: (_) => GBg(w)));
 
-    return Drawer(
-      child: ListView(padding: EdgeInsets.zero, children: [
+    final list = ListView(padding: EdgeInsets.zero, children: [
         Container(
           width: double.infinity,
           padding: EdgeInsets.fromLTRB(16, MediaQuery.of(context).padding.top + 16, 16, 16),
@@ -648,7 +774,12 @@ class AppDrawer extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           child: Text('جميع الحقوق محفوظة © سعد حمود', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted)),
         ),
-      ]),
+      ]);
+    if (!store.glass) return Drawer(child: list);
+    return Drawer(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: ClipRect(child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18), child: ColoredBox(color: pal.drawer.withOpacity(0.62), child: list))),
     );
   }
 }
@@ -833,22 +964,27 @@ class _ReportPageState extends State<ReportPage> {
         child: Container(
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(border: Border.all(color: kLine3, width: 1.5)),
+          decoration: BoxDecoration(color: store.glass ? kFill : null, border: Border.all(color: kLine3, width: 1.5)),
           child: Text(t, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         ),
       );
 
   Widget _c(int flex, Widget child) => Expanded(flex: flex, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10), child: Center(child: child)));
 
-  Widget _f(int flex, String v, Color c) => Expanded(
+  Widget _f(int flex, String label, String v, Color c) => Expanded(
         flex: flex,
         child: Container(
           alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 5),
           decoration: BoxDecoration(border: Border.all(color: kLine3, width: 1.5)),
-          child: numText(v, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(label, style: TextStyle(fontSize: 11, color: kMuted)),
+            numText(v, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c)),
+          ]),
         ),
       );
+
+  Widget _vs() => VerticalDivider(width: 1, thickness: 1, color: kLine);
 
   Widget _row(Account a, Tx t) => InkWell(
         onTap: () => push(context, TxPage(a.id, t.inc, txId: t.id)),
@@ -861,17 +997,21 @@ class _ReportPageState extends State<ReportPage> {
         child: Container(
           constraints: const BoxConstraints(minHeight: 50),
           decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kLine3, width: 2))),
-          child: Row(children: [
+          child: IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _c(
                 3,
                 Column(mainAxisSize: MainAxisSize.min, children: [
                   numText(_rptDate.format(t.date), style: TextStyle(fontSize: 16, color: kName)),
                   if (hasTime(t.date)) Text(ftime(t.date), style: TextStyle(fontSize: 11, color: kMuted)),
                 ])),
+            _vs(),
             _c(3, Text(t.note, textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: kName))),
+            _vs(),
             _c(2, numText(fnum(t.inc ? t.amount : 0), style: TextStyle(fontSize: 17, color: kGreen))),
+            _vs(),
             _c(2, numText(fnum(t.inc ? 0 : t.amount), style: TextStyle(fontSize: 17, color: kRed))),
-          ]),
+          ])),
         ),
       );
 
@@ -953,14 +1093,16 @@ class _ReportPageState extends State<ReportPage> {
                   TextButton(onPressed: _reset, child: const Text('إلغاء التصفية')),
                 ]),
               ),
-            Row(children: [_h('التاريخ', 3), _h('التفاصيل', 3), _h('وارد', 2), _h('منصرف', 2)]),
+            Row(children: [_h('التاريخ', 3), const SizedBox(width: 1), _h('التفاصيل', 3), const SizedBox(width: 1), _h('وارد', 2), const SizedBox(width: 1), _h('منصرف', 2)]),
             Expanded(
               child: rows.isEmpty
                   ? Center(child: Text(filtered ? 'لا توجد حركات مطابقة للتصفية.' : 'لا توجد حركات بعد.\nاضغط + لإضافة وارد أو منصرف.', textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.6)))
-                  : ListView(children: [
-                      for (final t in rows) _row(a, t),
-                      Padding(padding: const EdgeInsets.all(16), child: Text('اضغط على الحركة لتعديلها، واضغط مطولًا لحذفها.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted))),
-                    ]),
+                  : ListView.builder(
+                      itemCount: rows.length + 1,
+                      itemBuilder: (_, i) => i < rows.length
+                          ? _row(a, rows[i])
+                          : Padding(padding: const EdgeInsets.all(16), child: Text('اضغط على الحركة لتعديلها، واضغط مطولًا لحذفها.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted))),
+                    ),
             ),
           ]),
           bottomNavigationBar: Container(
@@ -970,8 +1112,10 @@ class _ReportPageState extends State<ReportPage> {
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(children: [
                   Expanded(flex: 6, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: numText('الرصيد: ${fnum(bal)} ${store.currency}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: bal.abs() < 0.005 ? Colors.grey : (a.debtor ? kGreen : kOrange))))),
-                  _f(2, fnum(inc), kGreen),
-                  _f(2, fnum(dec), kRed),
+                  const SizedBox(width: 1),
+                  _f(2, 'وارد', fnum(inc), kGreen),
+                  const SizedBox(width: 1),
+                  _f(2, 'منصرف', fnum(dec), kRed),
                 ]),
               ),
             ),
@@ -1091,7 +1235,11 @@ class _TxPageState extends State<TxPage> {
             child: FilledButton.tonal(
               onPressed: () => key(v),
               onLongPress: v == '<' ? () => setState(() => raw = '') : null,
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1E2A38), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: kName))),
+              style: FilledButton.styleFrom(
+                backgroundColor: store.glass ? Colors.white.withOpacity(_dark ? 0.10 : 0.45) : const Color(0xFF1E2A38),
+                foregroundColor: store.glass ? kText : Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(store.glass ? 16 : 10), side: BorderSide(color: store.glass ? Colors.white.withOpacity(0.35) : kName)),
+              ),
               child: icon != null ? Icon(icon) : Text(label ?? v, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
             ),
           ),
@@ -1318,6 +1466,40 @@ class SettingsPage extends StatelessWidget {
           const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('المظهر', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [for (var i = 0; i < kPals.length; i++) Expanded(child: _ThemeChoice(i))])),
           const SizedBox(height: 8),
+          const Divider(height: 1),
+          SwitchListTile(
+            title: const Text('تأثير الزجاج الشفاف'),
+            subtitle: const Text('أيقونات وأزرار وبطاقات زجاجية شفافة مع خلفية متدرجة.'),
+            value: store.glass,
+            onChanged: (v) async {
+              store.glass = v;
+              await store.save();
+            },
+          ),
+          if (store.glass)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: SegmentedButton<int>(
+                segments: const [ButtonSegment(value: 0, label: Text('خفيف')), ButtonSegment(value: 1, label: Text('متوسط')), ButtonSegment(value: 2, label: Text('قوي'))],
+                selected: {store.glassLevel},
+                onSelectionChanged: (v) async {
+                  store.glassLevel = v.first;
+                  await store.save();
+                },
+              ),
+            ),
+          const Divider(height: 1),
+          const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('الخط', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+          for (var i = 0; i < kFonts.length; i++)
+            ListTile(
+              title: Text(kFonts[i].name, style: TextStyle(fontFamily: kFonts[i].family, fontSize: 17)),
+              subtitle: Text('ديوني — مدينون ودائنون 1234567890', style: TextStyle(fontFamily: kFonts[i].family, color: kMuted)),
+              trailing: store.font == i ? Icon(Icons.check_circle, color: kGreen) : null,
+              onTap: () async {
+                store.font = i;
+                await store.save();
+              },
+            ),
           const Divider(height: 1),
           SwitchListTile(
             title: const Text('إظهار الحسابات ذات الرصيد صفر'),
