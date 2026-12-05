@@ -29,6 +29,15 @@ jobs:
           cp -r /tmp/lib_bak lib
           sed -i 's/android:label="[^"]*"/android:label="ديوني"/' android/app/src/main/AndroidManifest.xml
 
+      - name: Download IBM Plex Sans Arabic font
+        run: |
+          mkdir -p assets/fonts
+          for w in Regular Medium SemiBold Bold; do
+            f=IBMPlexSansArabic-$w.ttf
+            [ -s assets/fonts/$f ] || curl -fsSL --retry 3 -o assets/fonts/$f "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/$f" || curl -fsSL --retry 3 -o assets/fonts/$f "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ibmplexsansarabic/$f"
+          done
+          ls -la assets/fonts
+
       - run: flutter pub get
 
       - name: Generate app icon

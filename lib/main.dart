@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,7 +18,7 @@ String uid() => '${DateTime.now().microsecondsSinceEpoch}${_uidC++}';
 class Tx {
   String id, note;
   int no;
-  bool inc; // true = وارد (+) ، false = صادر (−)
+  bool inc; // true = وارد (+) ، false = منصرف (−)
   double amount;
   DateTime date;
   Tx({required this.id, required this.no, required this.inc, required this.amount, required this.date, this.note = ''});
@@ -118,6 +118,7 @@ class Store extends ChangeNotifier {
   List<Account> accounts = [];
   List<String> groups = [], tags = [];
   int sort = 0;
+  int theme = 0;
   bool showZero = true;
   String? groupFilter;
   final String currency = 'د.ع';
@@ -128,6 +129,7 @@ class Store extends ChangeNotifier {
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     sort = p.getInt('sort') ?? 0;
+    theme = p.getInt('theme') ?? 0;
     showZero = p.getBool('showZero') ?? true;
     try {
       String? raw = p.getString('data');
@@ -159,10 +161,16 @@ class Store extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     await p.setString('data', exportJson());
     await p.setInt('sort', sort);
+    await p.setInt('theme', theme);
     await p.setBool('showZero', showZero);
     try {
       await (await autoFile()).writeAsString(exportJson());
     } catch (_) {}
+  }
+
+  Future<void> setTheme(int i) async {
+    theme = i;
+    await save();
   }
 
   void setGroup(String? g) {
@@ -220,6 +228,7 @@ Account? findAcc(String id) => store.accounts.where((a) => a.id == id).firstOrNu
 
 final _numFmt = NumberFormat('#,##0.##', 'en');
 final _dateFmt = DateFormat('yyyy/MM/dd', 'en');
+final _rptDate = DateFormat('yyyy/M/d', 'en');
 String fnum(double v) => _numFmt.format(v);
 String fdate(DateTime d) => _dateFmt.format(d);
 String ftime(DateTime d) {
@@ -227,7 +236,9 @@ String ftime(DateTime d) {
   return '$h:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'ص' : 'م'}';
 }
 
-String fdt(DateTime d) => '${fdate(d)}  ${ftime(d)}';
+// الحركات المستوردة من النسخ القديمة تحمل تاريخًا بلا وقت (00:00)
+bool hasTime(DateTime d) => !(d.hour == 0 && d.minute == 0 && d.second == 0 && d.millisecond == 0);
+String fdt(DateTime d) => hasTime(d) ? '${fdate(d)}  ${ftime(d)}' : fdate(d);
 Text numText(String s, {TextStyle? style}) => Text(s, style: style, textDirection: TextDirection.ltr);
 
 void toast(BuildContext c, String m) => ScaffoldMessenger.of(c)
@@ -269,11 +280,59 @@ Future<String?> askText(BuildContext c, String title, String label, [String init
 }
 
 const kBrand = Color(0xFFD32F2F);
-const kName = Color(0xFF64B5F6);
-const kGreen = Color(0xFF4CC38A);
-const kOrange = Color(0xFFFFA726);
-const kRed = Color(0xFFFF6B5E);
-const kCard = Color(0xFF181818);
+
+class Pal {
+  final Brightness b;
+  final Color bg, bar, card, dialog, drawer, fill, line, line2, line3, muted, text, name, green, red, orange, seed, ind;
+  const Pal({
+    required this.b, required this.bg, required this.bar, required this.card, required this.dialog, required this.drawer,
+    required this.fill, required this.line, required this.line2, required this.line3, required this.muted, required this.text,
+    required this.name, required this.green, required this.red, required this.orange, required this.seed, required this.ind,
+  });
+}
+
+/// 0 = داكن ، 1 = أبيض ، 2 = أحمر غامق
+const kPals = <Pal>[
+  Pal(b: Brightness.dark, bg: Colors.black, bar: Color(0xFF121212), card: Color(0xFF181818), dialog: Color(0xFF1E1E1E), drawer: Color(0xFF121212),
+      fill: Colors.white10, line: Colors.white12, line2: Colors.white24, line3: Colors.white70, muted: Color(0xFFBDBDBD), text: Colors.white,
+      name: Color(0xFF64B5F6), green: Color(0xFF4CC38A), red: Color(0xFFFF6B5E), orange: Color(0xFFFFA726), seed: Color(0xFFD32F2F), ind: Color(0xFFD32F2F)),
+  Pal(b: Brightness.light, bg: Color(0xFFF3F5F8), bar: Colors.white, card: Colors.white, dialog: Colors.white, drawer: Colors.white,
+      fill: Color(0x14000000), line: Color(0x1F000000), line2: Color(0x33000000), line3: Color(0x8A000000), muted: Color(0xFF5F6368), text: Color(0xFF1B1B1F),
+      name: Color(0xFF1565C0), green: Color(0xFF1E8E5A), red: Color(0xFFC62828), orange: Color(0xFFE65100), seed: Color(0xFFD32F2F), ind: Color(0xFFD32F2F)),
+  Pal(b: Brightness.dark, bg: Color(0xFF1F0608), bar: Color(0xFF5A0F14), card: Color(0xFF3A1114), dialog: Color(0xFF3A1114), drawer: Color(0xFF2A0A0C),
+      fill: Color(0x1FFFFFFF), line: Color(0x2EFFFFFF), line2: Color(0x45FFFFFF), line3: Color(0xB3FFFFFF), muted: Color(0xFFE0B8B8), text: Color(0xFFFFF1F0),
+      name: Color(0xFFFFD6A5), green: Color(0xFF7EE0A8), red: Color(0xFFFF9A90), orange: Color(0xFFFFC266), seed: Color(0xFF8E0E0E), ind: Colors.white),
+];
+
+Pal get pal => kPals[store.theme.clamp(0, kPals.length - 1)];
+Color get kCard => pal.card;
+Color get kName => pal.name;
+Color get kGreen => pal.green;
+Color get kRed => pal.red;
+Color get kOrange => pal.orange;
+Color get kFill => pal.fill;
+Color get kLine => pal.line;
+Color get kLine2 => pal.line2;
+Color get kLine3 => pal.line3;
+Color get kMuted => pal.muted;
+Color get kText => pal.text;
+
+ThemeData buildTheme(Pal p) => ThemeData(
+      useMaterial3: true,
+      fontFamily: 'IBMPlexSansArabic',
+      brightness: p.b,
+      colorScheme: ColorScheme.fromSeed(seedColor: p.seed, brightness: p.b, surface: p.bg),
+      scaffoldBackgroundColor: p.bg,
+      appBarTheme: AppBarTheme(centerTitle: false, backgroundColor: p.bar, foregroundColor: p.text, surfaceTintColor: Colors.transparent),
+      drawerTheme: DrawerThemeData(backgroundColor: p.drawer),
+      dialogTheme: DialogTheme(backgroundColor: p.dialog),
+      popupMenuTheme: PopupMenuThemeData(color: p.dialog, surfaceTintColor: Colors.transparent),
+      dividerColor: p.line,
+      inputDecorationTheme: InputDecorationTheme(border: OutlineInputBorder(borderRadius: BorderRadius.circular(10))),
+    );
+
+final _themes = <int, ThemeData>{};
+ThemeData themeFor(int i) => _themes.putIfAbsent(i, () => buildTheme(kPals[i]));
 
 void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => w));
 
@@ -290,23 +349,17 @@ class DebtApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'ديوني',
-      debugShowCheckedModeBanner: false,
-      locale: const Locale('ar'),
-      supportedLocales: const [Locale('ar')],
-      localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorScheme: ColorScheme.fromSeed(seedColor: kBrand, brightness: Brightness.dark, surface: Colors.black),
-        scaffoldBackgroundColor: Colors.black,
-        appBarTheme: const AppBarTheme(centerTitle: false, backgroundColor: Color(0xFF121212), surfaceTintColor: Colors.transparent),
-        drawerTheme: const DrawerThemeData(backgroundColor: Color(0xFF121212)),
-        dialogTheme: const DialogTheme(backgroundColor: Color(0xFF1E1E1E)),
-        inputDecorationTheme: InputDecorationTheme(border: OutlineInputBorder(borderRadius: BorderRadius.circular(10))),
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => MaterialApp(
+        title: 'ديوني',
+        debugShowCheckedModeBanner: false,
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar')],
+        localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
+        theme: themeFor(store.theme.clamp(0, kPals.length - 1)),
+        home: const HomePage(),
       ),
-      home: const HomePage(),
     );
   }
 }
@@ -390,8 +443,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             ],
             bottom: TabBar(
               controller: tc,
-              indicatorColor: kBrand,
-              labelColor: Colors.white,
+              indicatorColor: pal.ind,
+              labelColor: kText,
               unselectedLabelColor: Colors.grey,
               labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               tabs: const [Tab(text: 'الكل'), Tab(text: 'مدينون'), Tab(text: 'دائنون')],
@@ -401,7 +454,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             children: [
               if (g != null)
                 Container(
-                  color: Colors.white10,
+                  color: kFill,
                   padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
                   child: Row(children: [
                     const Icon(Icons.folder_outlined, size: 18),
@@ -416,10 +469,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                         child: Padding(
                           padding: const EdgeInsets.all(32),
                           child: Column(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(Icons.menu_book_outlined, size: 64, color: Colors.grey.shade700),
+                            Icon(Icons.menu_book_outlined, size: 64, color: kMuted),
                             const SizedBox(height: 12),
                             Text(store.accounts.isEmpty ? 'لا توجد حسابات بعد.\nاضغط زر الإضافة لإنشاء أول حساب.' : 'لا توجد حسابات مطابقة.',
-                                textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade400, height: 1.6)),
+                                textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.6)),
                           ]),
                         ),
                       )
@@ -428,7 +481,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             ],
           ),
           bottomNavigationBar: Container(
-            decoration: const BoxDecoration(color: kCard, border: Border(top: BorderSide(color: Colors.white24))),
+            decoration: BoxDecoration(color: kCard, border: Border(top: BorderSide(color: kLine2))),
             child: SafeArea(
               top: false,
               child: SizedBox(
@@ -437,13 +490,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                   Container(
                     width: 120,
                     alignment: Alignment.center,
-                    decoration: const BoxDecoration(border: Border(left: BorderSide(color: Colors.white24))),
-                    child: Text('اجمالي', style: TextStyle(fontSize: 18, color: Colors.grey.shade400)),
+                    decoration: BoxDecoration(border: Border(left: BorderSide(color: kLine2))),
+                    child: Text('اجمالي', style: TextStyle(fontSize: 18, color: kMuted)),
                   ),
                   Expanded(
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                       numText('${fnum(total)} ${store.currency}', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: total < 0 ? kRed : kGreen)),
-                      if (tc.index == 0) Text('لي ${fnum(dSum)}  •  عليّ ${fnum(cSum)}', style: TextStyle(fontSize: 11, color: Colors.grey.shade400)),
+                      if (tc.index == 0) Text('لي ${fnum(dSum)}  •  عليّ ${fnum(cSum)}', style: TextStyle(fontSize: 11, color: kMuted)),
                     ]),
                   ),
                 ]),
@@ -461,7 +514,7 @@ class _AccTile extends StatelessWidget {
   final Account a;
   const _AccTile(this.a);
 
-  static const _vd = VerticalDivider(width: 1, thickness: 1, indent: 14, endIndent: 14, color: Colors.white12);
+  static Widget get _vd => VerticalDivider(width: 1, thickness: 1, indent: 14, endIndent: 14, color: kLine);
 
   @override
   Widget build(BuildContext context) {
@@ -470,12 +523,12 @@ class _AccTile extends StatelessWidget {
     final c = zero ? Colors.grey : (a.debtor ? kGreen : kOrange);
     return Container(
       height: 92,
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white12))),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kLine))),
       child: Row(children: [
         PopupMenuButton<String>(
           onSelected: (v) async {
             if (v == 'stmt') {
-              push(context, StatementPage(a.id));
+              push(context, ReportPage(a.id));
             } else if (v == 'edit') {
               push(context, AccountForm(accId: a.id));
             } else if (v == 'del') {
@@ -486,7 +539,7 @@ class _AccTile extends StatelessWidget {
             }
           },
           itemBuilder: (_) => const [
-            PopupMenuItem(value: 'stmt', child: Text('كشف الحساب')),
+            PopupMenuItem(value: 'stmt', child: Text('التقرير')),
             PopupMenuItem(value: 'edit', child: Text('تعديل الحساب')),
             PopupMenuItem(value: 'del', child: Text('حذف الحساب')),
           ],
@@ -494,15 +547,15 @@ class _AccTile extends StatelessWidget {
         _vd,
         Expanded(
           child: InkWell(
-            onTap: () => push(context, StatementPage(a.id)),
+            onTap: () => push(context, ReportPage(a.id)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: kName)),
+                Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: kName)),
                 const SizedBox(height: 4),
                 Row(children: [
                   numText(fnum(bal), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c)),
-                  if (a.group.isNotEmpty) ...[const SizedBox(width: 12), Text(a.group, style: TextStyle(fontSize: 12, color: Colors.grey.shade400))],
+                  if (a.group.isNotEmpty) ...[const SizedBox(width: 12), Text(a.group, style: TextStyle(fontSize: 12, color: kMuted))],
                 ]),
               ]),
             ),
@@ -511,7 +564,7 @@ class _AccTile extends StatelessWidget {
         _vd,
         _TxBtn(Icons.add, kGreen, 'وارد', () => push(context, TxPage(a.id, true))),
         _vd,
-        _TxBtn(Icons.remove, kRed, 'صادر', () => push(context, TxPage(a.id, false))),
+        _TxBtn(Icons.remove, kRed, 'منصرف', () => push(context, TxPage(a.id, false))),
       ]),
     );
   }
@@ -538,7 +591,7 @@ class AppDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final nav = Navigator.of(context);
-    Widget item(IconData i, String t, VoidCallback f) => ListTile(leading: Icon(i, color: Colors.grey.shade400), title: Text(t), onTap: () {
+    Widget item(IconData i, String t, VoidCallback f) => ListTile(leading: Icon(i, color: kMuted), title: Text(t), onTap: () {
           nav.pop();
           f();
         });
@@ -564,7 +617,7 @@ class AppDrawer extends StatelessWidget {
               title: const Text('ترتيب الحسابات'),
               children: [
                 for (var i = 0; i < sorts.length; i++)
-                  ListTile(title: Text(sorts[i]), trailing: store.sort == i ? const Icon(Icons.check, color: kGreen) : null, onTap: () => Navigator.pop(ctx, i)),
+                  ListTile(title: Text(sorts[i]), trailing: store.sort == i ? Icon(Icons.check, color: kGreen) : null, onTap: () => Navigator.pop(ctx, i)),
               ],
             ),
           );
@@ -575,19 +628,26 @@ class AppDrawer extends StatelessWidget {
         }),
         item(Icons.groups_outlined, 'مجموعات', () => go(const GroupsPage())),
         item(Icons.sell_outlined, 'وسوم التفاصيل', () => go(const TagsPage())),
+        item(Icons.palette_outlined, 'المظهر', () => go(const SettingsPage())),
         item(Icons.settings_outlined, 'إعدادات', () => go(const SettingsPage())),
         item(Icons.upload_outlined, 'نسخة احتياطية', () => go(const BackupPage())),
         const Divider(),
-        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text('عن البرنامج', style: TextStyle(color: Colors.grey.shade400))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text('عن البرنامج', style: TextStyle(color: kMuted))),
         item(Icons.info, 'عن البرنامج', () {
           showAboutDialog(
             context: nav.context,
             applicationName: 'ديوني',
             applicationVersion: '1.0.0',
+            applicationLegalese: 'جميع الحقوق محفوظة © سعد حمود',
             applicationIcon: ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.asset('assets/icon.png', width: 56, height: 56, cacheWidth: 112)),
             children: const [Text('تطبيق لتسجيل الديون ومتابعتها بالدينار العراقي، يعمل بدون إنترنت ويدعم النسخ الاحتياطي والاستعادة.')],
           );
         }),
+        const Divider(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          child: Text('جميع الحقوق محفوظة © سعد حمود', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted)),
+        ),
       ]),
     );
   }
@@ -692,15 +752,127 @@ class _AccountFormState extends State<AccountForm> {
   }
 }
 
-// ───────────────────────── كشف الحساب ─────────────────────────
+// ───────────────────────── التقرير ─────────────────────────
 
-class StatementPage extends StatelessWidget {
+class ReportPage extends StatefulWidget {
   final String id;
-  const StatementPage(this.id, {super.key});
+  const ReportPage(this.id, {super.key});
+  @override
+  State<ReportPage> createState() => _ReportPageState();
+}
 
-  Widget _row(String l, String v) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(children: [SizedBox(width: 110, child: Text(l, style: TextStyle(color: Colors.grey.shade400))), Expanded(child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600)))]),
+class _ReportPageState extends State<ReportPage> {
+  final sc = TextEditingController();
+  bool searching = false;
+  String q = '';
+  int type = 0; // 0 الكل ، 1 وارد ، 2 منصرف
+  DateTimeRange? range;
+
+  bool get filtered => q.isNotEmpty || type != 0 || range != null;
+
+  @override
+  void dispose() {
+    sc.dispose();
+    super.dispose();
+  }
+
+  void _reset() => setState(() {
+        q = '';
+        type = 0;
+        range = null;
+        searching = false;
+        sc.clear();
+      });
+
+  Future<void> _filter() async {
+    var t = type;
+    DateTimeRange? r = range;
+    const names = ['الكل', 'وارد', 'منصرف'];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('تصفية التقرير'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 8, children: [
+              for (var i = 0; i < names.length; i++) ChoiceChip(label: Text(names[i]), selected: t == i, onSelected: (_) => setS(() => t = i)),
+            ]),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final p = await showDateRangePicker(context: ctx, firstDate: DateTime(2000), lastDate: DateTime(2100), initialDateRange: r);
+                if (p != null) setS(() => r = p);
+              },
+              icon: const Icon(Icons.date_range),
+              label: Text(r == null ? 'كل الفترات' : '${fdate(r!.start)} - ${fdate(r!.end)}'),
+            ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () {
+                  t = 0;
+                  r = null;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('إعادة ضبط')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تطبيق')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      setState(() {
+        type = t;
+        range = r;
+      });
+    }
+  }
+
+  Widget _h(String t, int flex) => Expanded(
+        flex: flex,
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(border: Border.all(color: kLine3, width: 1.5)),
+          child: Text(t, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        ),
+      );
+
+  Widget _c(int flex, Widget child) => Expanded(flex: flex, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10), child: Center(child: child)));
+
+  Widget _f(int flex, String v, Color c) => Expanded(
+        flex: flex,
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(border: Border.all(color: kLine3, width: 1.5)),
+          child: numText(v, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c)),
+        ),
+      );
+
+  Widget _row(Account a, Tx t) => InkWell(
+        onTap: () => push(context, TxPage(a.id, t.inc, txId: t.id)),
+        onLongPress: () async {
+          if (await confirmDelete(context, 'سيتم حذف هذه الحركة نهائيًا.')) {
+            a.txs.removeWhere((x) => x.id == t.id);
+            await store.save();
+          }
+        },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 50),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kLine3, width: 2))),
+          child: Row(children: [
+            _c(
+                3,
+                Column(mainAxisSize: MainAxisSize.min, children: [
+                  numText(_rptDate.format(t.date), style: TextStyle(fontSize: 16, color: kName)),
+                  if (hasTime(t.date)) Text(ftime(t.date), style: TextStyle(fontSize: 11, color: kMuted)),
+                ])),
+            _c(3, Text(t.note, textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: kName))),
+            _c(2, numText(fnum(t.inc ? t.amount : 0), style: TextStyle(fontSize: 17, color: kGreen))),
+            _c(2, numText(fnum(t.inc ? 0 : t.amount), style: TextStyle(fontSize: 17, color: kRed))),
+          ]),
+        ),
       );
 
   @override
@@ -708,87 +880,100 @@ class StatementPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
-        final a = findAcc(id);
+        final a = findAcc(widget.id);
         if (a == null) return const Scaffold(body: Center(child: Text('تم حذف هذا الحساب')));
-        final txs = [...a.txs]..sort((x, y) => y.date.compareTo(x.date));
+        final rows = a.txs.where((t) {
+          if (type == 1 && !t.inc) return false;
+          if (type == 2 && t.inc) return false;
+          if (range != null) {
+            final d = DateTime(t.date.year, t.date.month, t.date.day);
+            if (d.isBefore(range!.start) || d.isAfter(range!.end)) return false;
+          }
+          return q.isEmpty || t.note.contains(q);
+        }).toList()
+          ..sort((x, y) {
+            final c = x.date.compareTo(y.date);
+            return c != 0 ? c : x.no.compareTo(y.no);
+          });
         double inc = 0, dec = 0;
-        for (final t in a.txs) {
+        for (final t in rows) {
           if (t.inc) {
             inc += t.amount;
           } else {
             dec += t.amount;
           }
         }
-        final bal = a.balance;
-        final c = bal.abs() < 0.005 ? Colors.grey : (a.debtor ? kGreen : kOrange);
+        final bal = inc - dec;
+
         return Scaffold(
-          appBar: AppBar(title: Text(a.name), actions: [
-            IconButton(tooltip: 'تعديل', icon: const Icon(Icons.edit_outlined), onPressed: () => push(context, AccountForm(accId: a.id))),
-            IconButton(
-              tooltip: 'حذف',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () async {
-                if (await confirmDelete(context, 'سيتم حذف الحساب «${a.name}» وكل حركاته نهائيًا.')) {
-                  store.accounts.removeWhere((x) => x.id == a.id);
-                  await store.save();
-                  if (context.mounted) Navigator.pop(context);
-                }
-              },
-            ),
-          ]),
-          body: ListView(padding: const EdgeInsets.all(16), children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(14), border: Border(right: BorderSide(color: c, width: 5))),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(a.debtor ? 'حساب مدينون' : 'حساب دائنون', style: TextStyle(color: c, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                numText('${fnum(bal)} ${store.currency}', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: c)),
-                const SizedBox(height: 12),
-                _row('إجمالي الوارد', '${fnum(inc)} ${store.currency}'),
-                _row('إجمالي الصادر', '${fnum(dec)} ${store.currency}'),
-                _row('رقم الحساب', '${a.no}'),
-                _row('تاريخ الإنشاء', fdt(a.created)),
-                if (a.group.isNotEmpty) _row('المجموعة', a.group),
-                if (a.phone.isNotEmpty) _row('الهاتف', a.phone),
-              ]),
-            ),
-            const SizedBox(height: 18),
-            Text('سجل الحركات (${txs.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            if (txs.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Text('لا توجد حركات بعد. استخدم زر «وارد» أو «صادر» بالأسفل.', style: TextStyle(color: Colors.grey.shade400))),
-            for (final t in txs)
-              Card(
-                elevation: 0,
-                color: kCard,
-                child: ListTile(
-                  onTap: () => push(context, TxPage(a.id, t.inc, txId: t.id)),
-                  leading: Icon(t.inc ? Icons.add_circle_outline : Icons.remove_circle_outline, color: t.inc ? kGreen : kRed),
-                  title: Text('${t.inc ? 'وارد' : 'صادر'}: ${fnum(t.amount)} ${store.currency}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${fdt(t.date)}\nقيد رقم ${t.no}${t.note.isEmpty ? '' : '\n${t.note}'}'),
-                  isThreeLine: true,
-                  trailing: IconButton(
-                    tooltip: 'حذف الحركة',
-                    icon: const Icon(Icons.close),
-                    onPressed: () async {
-                      if (await confirmDelete(context, 'سيتم حذف هذه الحركة نهائيًا.')) {
-                        a.txs.removeWhere((x) => x.id == t.id);
-                        await store.save();
-                      }
-                    },
-                  ),
-                ),
+          appBar: AppBar(
+            title: searching
+                ? TextField(controller: sc, autofocus: true, decoration: const InputDecoration(hintText: 'بحث في التفاصيل', border: InputBorder.none), onChanged: (v) => setState(() => q = v.trim()))
+                : Text(a.name),
+            actions: [
+              IconButton(
+                tooltip: searching ? 'إغلاق البحث' : 'بحث',
+                icon: Icon(searching ? Icons.close : Icons.search),
+                onPressed: () => setState(() {
+                  searching = !searching;
+                  if (!searching) {
+                    q = '';
+                    sc.clear();
+                  }
+                }),
               ),
-            const SizedBox(height: 80),
+              IconButton(tooltip: 'تصفية', icon: Icon(Icons.filter_alt_outlined, color: (type != 0 || range != null) ? kOrange : null), onPressed: _filter),
+              PopupMenuButton<bool>(
+                tooltip: 'إضافة حركة',
+                icon: const Icon(Icons.add),
+                onSelected: (inc) => push(context, TxPage(a.id, inc)),
+                itemBuilder: (_) => const [PopupMenuItem(value: true, child: Text('وارد')), PopupMenuItem(value: false, child: Text('منصرف'))],
+              ),
+              PopupMenuButton<String>(
+                onSelected: (v) async {
+                  if (v == 'edit') {
+                    push(context, AccountForm(accId: a.id));
+                  } else if (await confirmDelete(context, 'سيتم حذف الحساب «${a.name}» وكل حركاته نهائيًا.')) {
+                    store.accounts.removeWhere((x) => x.id == a.id);
+                    await store.save();
+                    if (context.mounted) Navigator.pop(context);
+                  }
+                },
+                itemBuilder: (_) => const [PopupMenuItem(value: 'edit', child: Text('تعديل الحساب')), PopupMenuItem(value: 'del', child: Text('حذف الحساب'))],
+              ),
+            ],
+          ),
+          body: Column(children: [
+            if (filtered)
+              Container(
+                color: kFill,
+                padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
+                child: Row(children: [
+                  const Expanded(child: Text('تصفية مفعّلة')),
+                  TextButton(onPressed: _reset, child: const Text('إلغاء التصفية')),
+                ]),
+              ),
+            Row(children: [_h('التاريخ', 3), _h('التفاصيل', 3), _h('وارد', 2), _h('منصرف', 2)]),
+            Expanded(
+              child: rows.isEmpty
+                  ? Center(child: Text(filtered ? 'لا توجد حركات مطابقة للتصفية.' : 'لا توجد حركات بعد.\nاضغط + لإضافة وارد أو منصرف.', textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.6)))
+                  : ListView(children: [
+                      for (final t in rows) _row(a, t),
+                      Padding(padding: const EdgeInsets.all(16), child: Text('اضغط على الحركة لتعديلها، واضغط مطولًا لحذفها.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted))),
+                    ]),
+            ),
           ]),
-          bottomNavigationBar: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: Row(children: [
-                Expanded(child: FilledButton.icon(onPressed: () => push(context, TxPage(a.id, true)), icon: const Icon(Icons.add), label: const Text('وارد'), style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1B6B3A), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(50)))),
-                const SizedBox(width: 10),
-                Expanded(child: FilledButton.icon(onPressed: () => push(context, TxPage(a.id, false)), icon: const Icon(Icons.remove), label: const Text('صادر'), style: FilledButton.styleFrom(backgroundColor: const Color(0xFF9E1B1B), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(50)))),
-              ]),
+          bottomNavigationBar: Container(
+            color: kCard,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(children: [
+                  Expanded(flex: 6, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: numText('الرصيد: ${fnum(bal)} ${store.currency}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: bal.abs() < 0.005 ? Colors.grey : (a.debtor ? kGreen : kOrange))))),
+                  _f(2, fnum(inc), kGreen),
+                  _f(2, fnum(dec), kRed),
+                ]),
+              ),
             ),
           ),
         );
@@ -797,7 +982,7 @@ class StatementPage extends StatelessWidget {
   }
 }
 
-// ───────────────────────── شاشة الحركة (وارد / صادر) ─────────────────────────
+// ───────────────────────── شاشة الحركة (وارد / منصرف) ─────────────────────────
 
 class TxPage extends StatefulWidget {
   final String accId;
@@ -906,7 +1091,7 @@ class _TxPageState extends State<TxPage> {
             child: FilledButton.tonal(
               onPressed: () => key(v),
               onLongPress: v == '<' ? () => setState(() => raw = '') : null,
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1E2A38), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: const BorderSide(color: kName))),
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1E2A38), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: kName))),
               child: icon != null ? Icon(icon) : Text(label ?? v, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
             ),
           ),
@@ -917,7 +1102,20 @@ class _TxPageState extends State<TxPage> {
   Widget build(BuildContext context) {
     final col = inc ? const Color(0xFF1B6B3A) : const Color(0xFF9E1B1B);
     return Scaffold(
-      appBar: AppBar(backgroundColor: col, title: Text('${inc ? 'وارد' : 'صادر'} - ${acc.name}')),
+      appBar: AppBar(backgroundColor: col, foregroundColor: Colors.white, title: Text('${inc ? 'وارد' : 'منصرف'} - ${acc.name}'), actions: [
+        if (edit != null)
+          IconButton(
+            tooltip: 'حذف الحركة',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () async {
+              if (await confirmDelete(context, 'سيتم حذف هذه الحركة نهائيًا.')) {
+                acc.txs.removeWhere((x) => x.id == edit!.id);
+                await store.save();
+                if (mounted) Navigator.pop(context);
+              }
+            },
+          ),
+      ]),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -926,18 +1124,18 @@ class _TxPageState extends State<TxPage> {
               Text('الرقم  ${acc.no}'),
               Text('رقم القيد  $txNo'),
               OutlinedButton.icon(onPressed: pickDate, icon: const Icon(Icons.event, size: 18), label: Text(fdate(date))),
-              OutlinedButton.icon(onPressed: pickTime, icon: const Icon(Icons.schedule, size: 18), label: Text(ftime(date))),
+              OutlinedButton.icon(onPressed: pickTime, icon: const Icon(Icons.schedule, size: 18), label: Text(hasTime(date) ? ftime(date) : 'الوقت')),
             ]),
             const Divider(height: 28),
             Row(children: [
-              Text('المبلغ (${store.currency})', style: const TextStyle(color: kName, fontSize: 16)),
+              Text('المبلغ (${store.currency})', style: TextStyle(color: kName, fontSize: 16)),
               const SizedBox(width: 16),
               Expanded(
                 child: Container(
                   alignment: Alignment.center,
                   padding: const EdgeInsets.symmetric(vertical: 6),
-                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white38))),
-                  child: numText(disp, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: raw.isEmpty ? Colors.grey : Colors.white)),
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kLine3))),
+                  child: numText(disp, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: raw.isEmpty ? Colors.grey : kText)),
                 ),
               ),
             ]),
@@ -988,7 +1186,7 @@ class GroupsPage extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.folder_copy_outlined),
             title: const Text('كل الحسابات'),
-            trailing: store.groupFilter == null ? const Icon(Icons.check, color: kGreen) : null,
+            trailing: store.groupFilter == null ? Icon(Icons.check, color: kGreen) : null,
             onTap: () {
               store.setGroup(null);
               Navigator.pop(context);
@@ -1032,7 +1230,7 @@ class GroupsPage extends StatelessWidget {
                 itemBuilder: (_) => const [PopupMenuItem(value: 'ren', child: Text('تعديل الاسم')), PopupMenuItem(value: 'del', child: Text('حذف المجموعة'))],
               ),
             ),
-          if (store.groups.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text('لا توجد مجموعات بعد. أنشئ مجموعة ثم اخترها عند إضافة الحساب لتصفية الحسابات بها.', style: TextStyle(color: Colors.grey.shade400, height: 1.6))),
+          if (store.groups.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text('لا توجد مجموعات بعد. أنشئ مجموعة ثم اخترها عند إضافة الحساب لتصفية الحسابات بها.', style: TextStyle(color: kMuted, height: 1.6))),
           const SizedBox(height: 80),
         ]),
         floatingActionButton: FloatingActionButton.extended(
@@ -1066,7 +1264,7 @@ class TagsPage extends StatelessWidget {
       builder: (context, _) => Scaffold(
         appBar: AppBar(title: const Text('وسوم التفاصيل')),
         body: store.tags.isEmpty
-            ? Center(child: Padding(padding: const EdgeInsets.all(32), child: Text('ستُضاف هنا تلقائيًا التفاصيل التي تكتبها عند تسجيل حركة (الأحدث أولًا)، ويمكنك إضافة وسوم أخرى يدويًا.', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade400, height: 1.6))))
+            ? Center(child: Padding(padding: const EdgeInsets.all(32), child: Text('ستُضاف هنا تلقائيًا التفاصيل التي تكتبها عند تسجيل حركة (الأحدث أولًا)، ويمكنك إضافة وسوم أخرى يدويًا.', textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.6))))
             : ListView(padding: const EdgeInsets.only(bottom: 90), children: [
                 for (final t in store.tags)
                   ListTile(
@@ -1117,6 +1315,10 @@ class SettingsPage extends StatelessWidget {
       builder: (context, _) => Scaffold(
         appBar: AppBar(title: const Text('إعدادات')),
         body: ListView(children: [
+          const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('المظهر', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [for (var i = 0; i < kPals.length; i++) Expanded(child: _ThemeChoice(i))])),
+          const SizedBox(height: 8),
+          const Divider(height: 1),
           SwitchListTile(
             title: const Text('إظهار الحسابات ذات الرصيد صفر'),
             subtitle: const Text('إيقافه يخفي الحسابات المسددة بالكامل من القائمة دون حذفها.'),
@@ -1128,8 +1330,8 @@ class SettingsPage extends StatelessWidget {
           ),
           const Divider(height: 1),
           ListTile(
-            leading: const Icon(Icons.delete_forever_outlined, color: kRed),
-            title: const Text('حذف كل البيانات', style: TextStyle(color: kRed)),
+            leading: Icon(Icons.delete_forever_outlined, color: kRed),
+            title: Text('حذف كل البيانات', style: TextStyle(color: kRed)),
             subtitle: const Text('يحذف جميع الحسابات والحركات والمجموعات والوسوم. يُنصح بأخذ نسخة احتياطية أولًا.'),
             onTap: () async {
               if (await confirmDelete(context, 'سيتم حذف جميع البيانات نهائيًا.')) {
@@ -1259,8 +1461,62 @@ class _BackupPageState extends State<BackupPage> {
           (busy || autoTime == null) ? null : _restoreAuto,
         ),
         const SizedBox(height: 16),
-        Text('تنبيه: النسخة التلقائية تُحفظ داخل التطبيق فقط وتُحذف مع إزالته. لحفظ بياناتك خارج الجهاز استخدم «تصدير نسخة احتياطية».', style: TextStyle(color: Colors.grey.shade400, height: 1.6)),
+        Text('تنبيه: النسخة التلقائية تُحفظ داخل التطبيق فقط وتُحذف مع إزالته. لحفظ بياناتك خارج الجهاز استخدم «تصدير نسخة احتياطية».', style: TextStyle(color: kMuted, height: 1.6)),
       ]),
+    );
+  }
+}
+
+class _ThemeChoice extends StatelessWidget {
+  final int i;
+  const _ThemeChoice(this.i);
+  static const names = ['داكن', 'أبيض', 'أحمر غامق'];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = kPals[i];
+    final sel = store.theme == i;
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => store.setTheme(i),
+        child: Container(
+          height: 116,
+          decoration: BoxDecoration(color: p.bg, borderRadius: BorderRadius.circular(14), border: Border.all(color: sel ? p.ind : p.line2, width: sel ? 2.5 : 1)),
+          child: Column(children: [
+            Container(
+              height: 26,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: p.bar, borderRadius: const BorderRadius.vertical(top: Radius.circular(12))),
+              child: Icon(Icons.menu, size: 14, color: p.text),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Container(
+                  decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(6), border: Border.all(color: p.line)),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Container(width: 10, height: 10, decoration: BoxDecoration(color: p.green, shape: BoxShape.circle)),
+                    const SizedBox(width: 6),
+                    Container(width: 10, height: 10, decoration: BoxDecoration(color: p.red, shape: BoxShape.circle)),
+                    const SizedBox(width: 6),
+                    Container(width: 10, height: 10, decoration: BoxDecoration(color: p.name, shape: BoxShape.circle)),
+                  ]),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                if (sel) Icon(Icons.check_circle, size: 14, color: p.ind),
+                if (sel) const SizedBox(width: 4),
+                Text(names[i], style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.text)),
+              ]),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 }
